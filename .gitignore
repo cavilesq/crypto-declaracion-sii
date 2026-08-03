@@ -1,0 +1,22 @@
+# Datos personales: nunca subir exportaciones de la cuenta
+*.csv
+!tests/fixtures/*.csv
+data/
+input/
+output/
+resultados/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Editores
+.vscode/
+.idea/
+.DS_Store

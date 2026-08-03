@@ -1,0 +1,2 @@
+Date(UTC),Wallet,Pair,Type,Sell,Buy,Price,Inverse Price,Date Updated(UTC),Status
+2025-03-05 10:00:00,Spot,BTCUSDT,Market,1000 USDT,0.01 BTC,100000,0.00001,2025-03-05 10:00:00,Successful

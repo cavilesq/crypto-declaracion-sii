@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "binance-fifo-cl"
+version = "1.0.0"
+description = "FIFO tax engine for Binance exports under Chilean tax rules"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["pandas>=1.5", "numpy>=1.23"]
+
+[project.scripts]
+binance-fifo-cl = "binance_fifo_cl.engine:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

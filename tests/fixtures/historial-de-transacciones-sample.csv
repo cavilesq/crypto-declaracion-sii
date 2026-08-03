@@ -1,0 +1,7 @@
+User_ID,UTC_Time,Account,Operation,Coin,Change,Remark
+1,2025-03-03 10:00:00,Spot,Deposit,USDT,10000,
+1,2025-03-04 12:00:00,Spot,Transaction Spend,USDT,-5000,
+1,2025-03-04 12:00:00,Spot,Transaction Buy,BTC,0.05,
+1,2025-06-10 09:00:00,Spot,Transaction Sold,BTC,-0.05,
+1,2025-06-10 09:00:00,Spot,Transaction Revenue,USDT,6000,
+1,2025-06-11 09:00:00,Spot,Withdraw,USDT,-11000,
