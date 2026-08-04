@@ -3,16 +3,17 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "binance-fifo-cl"
-version = "1.0.0"
+name = "crypto-declaracion-sii"
+version = "1.3.0"
 description = "FIFO tax engine for Binance exports under Chilean tax rules"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-dependencies = ["pandas>=1.5", "numpy>=1.23"]
+dependencies = ["pandas>=1.5", "numpy>=1.23", "reportlab>=4.0"]
 
 [project.scripts]
-binance-fifo-cl = "binance_fifo_cl.engine:main"
+crypto-declaracion-sii = "binance_fifo_cl.engine:main"
+crypto-declaracion-sii-report = "binance_fifo_cl.report:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
