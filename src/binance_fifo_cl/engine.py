@@ -31,6 +31,7 @@ PATTERNS = {
     'loans': ['prestamos', 'loan-history', 'borrow'],
     'repayments': ['pagos', 'repay'],
     'liquidation': ['liquidacion', 'liquidation'],
+    'c2c': ['c2c', 'p2p'],
 }
 
 
@@ -372,6 +373,50 @@ def run(input_dir, output_dir):
 
     res = pd.DataFrame(rows)
     res['year'] = res.time.dt.year
+    # ---- capital flows: what entered and left the platform, in CLP ----
+    flows = []
+    c2c_path = find_file(UP, PATTERNS['c2c'], required=False)
+    if c2c_path is not None:
+        cc = pd.read_csv(c2c_path, encoding='utf-8-sig')
+        cc.columns = ['order', 'side', 'asset', 'fiat', 'total', 'price', 'qty', 'exch',
+                      'maker_fee', 'taker_fee', 'counterparty', 'status', 'time']
+        cc['time'] = pd.to_datetime(cc['time'])
+        cc['total'] = pd.to_numeric(cc['total'], errors='coerce')
+        cc = cc[(cc.status.str.lower() == 'completed') & cc.total.notna()]
+        for r in cc.itertuples():
+            flows.append(dict(time=r.time,
+                              direction='IN' if str(r.side).lower() == 'buy' else 'OUT',
+                              concept='P2P', coin=r.asset, qty=r.qty, clp=abs(r.total),
+                              ref=str(r.order)))
+
+    card = m[(m.op == 'Buy Crypto With Fiat') & (m.change > 0)]
+    for r in card.itertuples():
+        val = r.change if r.coin in STABLES else (px(r.coin, r.time) or 0) * r.change
+        flows.append(dict(time=r.time, direction='IN', concept='Card purchase', coin=r.coin,
+                          qty=r.change, clp=val * dolar(r.time), ref=''))
+
+    dep = m[(m.op.isin(['Deposit', 'Send'])) & (m.change > 0)]
+    for r in dep.itertuples():
+        val = r.change if r.coin in STABLES else (px(r.coin, r.time) or 0) * r.change
+        flows.append(dict(time=r.time, direction='IN', concept='On-chain deposit', coin=r.coin,
+                          qty=r.change, clp=val * dolar(r.time), ref=''))
+
+    wd = m[(m.op == 'Withdraw') & (m.change < 0)]
+    for r in wd.itertuples():
+        q = -r.change
+        val = q if r.coin in STABLES else (px(r.coin, r.time) or 0) * q
+        flows.append(dict(time=r.time, direction='OUT', concept='On-chain withdrawal',
+                          coin=r.coin, qty=q, clp=val * dolar(r.time), ref=''))
+
+    fl = pd.DataFrame(flows)
+    if len(fl):
+        fl = fl.sort_values('time')
+        fl.to_csv(OUT / 'capital_flows.csv', index=False)
+        fl['year'] = fl.time.dt.year
+        print('\n=== FLUJOS DE CAPITAL (CLP) ===')
+        print(fl.pivot_table(index='concept', columns='year', values='clp',
+                             aggfunc='sum').fillna(0).round(0).to_string())
+
     res.to_csv(OUT / 'results.csv', index=False)
 
     print('=== WARNINGS ===')
@@ -404,12 +449,28 @@ def main():
         description='FIFO tax calculation over Binance CSV exports, Chilean rules.')
     ap.add_argument('-i', '--input', required=True, help='folder with the Binance CSV exports')
     ap.add_argument('-o', '--output', default='output', help='folder for results (default: output)')
+    ap.add_argument('--no-report', action='store_true', help='skip PDF report generation')
+    ap.add_argument('--entity', default='', help='taxpayer name printed on the report cover')
+    ap.add_argument('--rut', default='', help='taxpayer ID printed on the report cover')
+    ap.add_argument('--period', default='', help='period covered, free text for the report')
     args = ap.parse_args()
     try:
         run(args.input, args.output)
     except FileNotFoundError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         sys.exit(1)
+
+    if not args.no_report:
+        out = Path(args.output)
+        try:
+            from .report import build_all
+            paths = build_all(out, args.entity, args.rut, args.period)
+            print('\nReports written:')
+            for pth in paths:
+                print(f'  {pth}')
+        except ImportError:
+            print('\nreportlab not installed: skipping PDF report. '
+                  'Install it with: pip install reportlab', file=sys.stderr)
 
 
 if __name__ == '__main__':
