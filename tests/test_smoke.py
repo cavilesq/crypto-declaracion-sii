@@ -34,7 +34,7 @@ def test_find_file_raises_when_missing():
 
 
 def test_engine_runs_and_produces_results(tmp_path):
-    res = run(FIXTURES, tmp_path)
+    res = run(FIXTURES, tmp_path, offline=True)
     assert (tmp_path / 'results.csv').exists()
     assert (tmp_path / 'final_inventory.csv').exists()
     assert len(res) > 0
@@ -43,7 +43,7 @@ def test_engine_runs_and_produces_results(tmp_path):
 
 def test_fifo_gain_is_recognised(tmp_path):
     """Buy 0.05 BTC for 5000, sell for 6000: a gain must be recorded."""
-    res = run(FIXTURES, tmp_path)
+    res = run(FIXTURES, tmp_path, offline=True)
     btc = res[(res.tipo == 'ENAJENACION') & (res.coin == 'BTC')]
     assert len(btc) > 0
     assert btc.usd.sum() > 0

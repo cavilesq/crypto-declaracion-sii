@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .dolar_sii import dolar
+from .dolar_sii import DolarUnavailable, dolar, ensure_years
 
 STABLES = {'USDT', 'USDC', 'USD1', 'FDUSD', 'BUSD'}
 
@@ -47,7 +47,7 @@ def find_file(folder, keys, required=True):
     return None
 
 
-def run(input_dir, output_dir):
+def run(input_dir, output_dir, offline=False, refresh_dolar=False):
     UP = str(Path(input_dir)) + '/'
     OUT = Path(output_dir)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -317,6 +317,21 @@ def run(input_dir, output_dir):
     for d, g in fut.groupby('d'):
         ev(d + pd.Timedelta(hours=23, minutes=59), 'PNL_USD', 'FUT', 0.0, g.usd.sum(), 'futures daily net')
 
+    # ---------- dolar observado ----------
+    # Resolve every year the data touches before converting anything: the SII
+    # page first, the embedded table as fallback.
+    years = {e['time'].year for e in events}
+    origins = ensure_years(years, offline=offline, refresh=refresh_dolar)
+    print('\n=== DOLAR OBSERVADO (SII) ===')
+    for year in sorted(origins):
+        label = {'sii': 'descargado del SII', 'cache': 'cache local',
+                 'embedded': 'tabla embebida'}.get(origins[year], 'SIN DATOS')
+        print(f'  {year}: {label}')
+    faltan = [y for y, o in origins.items() if o is None]
+    if faltan:
+        print(f'  AVISO: sin valores para {faltan}. El calculo se detendra al '
+              f'llegar a una fecha de esos anios.')
+
     # ---------- FIFO ----------
     events.sort(key=lambda e: e['time'])
     lots = defaultdict(deque)  # coin -> deque of [qty, unit_usd, acq_date]
@@ -453,12 +468,19 @@ def main():
     ap.add_argument('--entity', default='', help='taxpayer name printed on the report cover')
     ap.add_argument('--rut', default='', help='taxpayer ID printed on the report cover')
     ap.add_argument('--period', default='', help='period covered, free text for the report')
+    ap.add_argument('--offline', action='store_true',
+                    help='do not contact the SII; use the cache and the embedded table only')
+    ap.add_argument('--refresh-dolar', action='store_true',
+                    help='ignore the cache and re-download every year from the SII')
     args = ap.parse_args()
     try:
-        run(args.input, args.output)
+        run(args.input, args.output, offline=args.offline, refresh_dolar=args.refresh_dolar)
     except FileNotFoundError as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         sys.exit(1)
+    except DolarUnavailable as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        sys.exit(2)
 
     if not args.no_report:
         out = Path(args.output)

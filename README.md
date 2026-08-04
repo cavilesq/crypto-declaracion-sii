@@ -89,9 +89,11 @@ cd crypto-declaracion-sii
 pip install -r requirements.txt
 ```
 
-Python 3.9 o superior. Requiere pandas, numpy y reportlab. No necesita conexión a internet: la
-tabla del Dólar Observado va embebida y los precios se reconstruyen desde tus propias
-operaciones.
+Python 3.9 o superior. Requiere pandas, numpy y reportlab.
+
+Con conexión a internet el motor baja el Dólar Observado directamente del SII, para cualquier año.
+Sin conexión funciona igual con la tabla embebida, que cubre 2025 y parte de 2026. Los precios de
+las criptomonedas nunca salen de internet: se reconstruyen desde tus propias operaciones.
 
 ## Uso
 
@@ -149,6 +151,50 @@ El paso a paso completo del algoritmo, seguido sobre un caso real, está en
 [docs/example-walkthrough.md](docs/example-walkthrough.md). El fundamento tributario de cada
 criterio está en [docs/methodology.md](docs/methodology.md).
 
+## El Dólar Observado
+
+Toda cifra en pesos sale de multiplicar por el Dólar Observado que el SII publicó **ese día**. De
+dónde sale ese valor:
+
+1. **Del SII.** Al arrancar, el motor mira qué años tocan tus datos y baja la página del año desde
+   `sii.cl/valores_y_fechas/dolar/dolar<AÑO>.htm`. Sirve para cualquier año, no solo los embebidos.
+2. **De la caché local.** Lo bajado queda guardado. Un año cerrado no se vuelve a pedir nunca; el
+   año en curso se refresca cada 24 horas.
+3. **De la tabla embebida.** Si no hay red, se usa la tabla incluida en `dolar_sii.py` (2025 y
+   parte de 2026).
+
+Cada corrida imprime de dónde salió cada año:
+
+```
+=== DOLAR OBSERVADO (SII) ===
+  2025: descargado del SII
+  2026: cache local
+```
+
+**Si no hay valor para una fecha, el motor se detiene.** No estima, no arrastra el valor de otro
+año, no sigue con un número aproximado. Un día sin publicación (fin de semana, feriado) toma el
+último valor publicado, que es la regla correcta; pero un hueco de más de 10 días significa que la
+tabla no cubre esa fecha, y ahí falla con un mensaje que dice qué año falta y de dónde bajarlo.
+
+### Verificar que la lectura de la página del SII es correcta
+
+El parser se cruza contra la tabla embebida: si lee mal la página, las cifras de 2025 no calzan y
+la descarga se rechaza entera en vez de entregar valores erróneos.
+
+Ese cruce ya está hecho contra la página real. La tabla que sirve el SII está guardada en
+`tests/fixtures/sii-dolar2025.html` y la suite comprueba en cada corrida que el parser extrae de
+ahí los 248 valores publicados de 2025, idénticos a los embebidos.
+
+Para repetirlo contra el sitio en vivo, por si el formato cambia:
+
+```bash
+python -m binance_fifo_cl.dolar_sii --verify 2025
+```
+
+Otros comandos: `--refresh 2024` baja un año y lo deja en caché, `--show-cache` muestra qué hay
+guardado. Con `--offline` el motor no toca la red; con `--refresh-dolar` ignora la caché y vuelve
+a bajar todo.
+
 ## Antes de usar las cifras: tres controles
 
 **Regla de oro.** La suma algebraica de todos los movimientos del historial maestro debe cerrar
@@ -184,8 +230,9 @@ razonable es reconocer su costo FIFO íntegro como pérdida, con ingreso cero. E
 
 ## Limitaciones conocidas
 
-- La tabla del Dólar Observado cubre 2025 y 2026. Para otros años hay que extender
-  `dolar_sii.py` con los valores publicados por el SII.
+- Sin conexión a internet, el Dólar Observado disponible es el embebido: 2025 y parte de 2026.
+  Fuera de ese rango el motor se detiene con un error, no estima. Ver la sección del Dólar
+  Observado más arriba.
 - Los precios intradía se reconstruyen desde tus propias operaciones. Si operaste una moneda solo
   contra otra moneda no estable, el precio se resuelve por proximidad temporal y puede tener
   error.
