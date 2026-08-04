@@ -88,6 +88,14 @@ aplicable. Si se opta por la Ley 20.544, la no presentación oportuna de las dec
 1820 y 1829 impide deducir las pérdidas del derivado. Esta es una decisión que corresponde al
 contador.
 
+**Alcance.** El cálculo toma la cuenta USD-M Futures completa tal como viene en el ledger, sin
+distinguir el modo de margen: las posiciones con margen aislado y con margen cruzado se agregan
+por igual al resultado diario. Esa agregación no omite ningún movimiento del período, pero
+tampoco permite atribuir resultado a una posición individual.
+
+Coin-M Futures, es decir los contratos con margen denominado en criptoactivo, queda fuera del
+alcance: el motor lee únicamente los movimientos de la cuenta USD-M Futures.
+
 ## 8. Préstamos con garantía en criptoactivos
 
 **Interés.** El historial de pagos no separa capital de interés. El motor calcula el interés

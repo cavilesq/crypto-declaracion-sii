@@ -78,6 +78,9 @@ CSV; ahora son tres informes en PDF mas tres CSV de respaldo.
 - Las celdas de tabla con texto largo se cortaban sin hacer salto de linea.
 - El texto del control de razonabilidad ahora indica que, cuando la brecha supera el 3%, la
   causa habitual es el inventario residual pendiente de baja.
+- README: la limitacion "no cubre margen aislado" era incorrecta. El motor procesa la cuenta
+  USD-M completa sin importar el modo de margen; lo que no hace es analisis por posicion
+  individual. Se documenta ademas que Coin-M Futures queda fuera del alcance.
 
 ### Cambiado
 

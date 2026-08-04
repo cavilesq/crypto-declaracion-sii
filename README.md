@@ -236,8 +236,11 @@ razonable es reconocer su costo FIFO íntegro como pérdida, con ingreso cero. E
 - Los precios intradía se reconstruyen desde tus propias operaciones. Si operaste una moneda solo
   contra otra moneda no estable, el precio se resuelve por proximidad temporal y puede tener
   error.
-- Los futuros se calculan por resultado diario neto, no posición por posición.
-- No cubre margen aislado, opciones ni productos duales.
+- El resultado de futuros se calcula por resultado diario neto de la cuenta, no posición por
+  posición: no distingue entre margen aislado y cross, ni entre posiciones long y short. Eso no
+  afecta el resultado tributario, que se captura completo desde el ledger, pero significa que la
+  herramienta no sirve para análisis de rendimiento por posición.
+- No procesa Coin-M Futures (futuros con margen en criptoactivo), opciones ni productos duales.
 - Asume que las monedas estables valen exactamente un dólar.
 - No resuelve la atribución tributaria: calcula el resultado de una cuenta, pero quién debe
   declararlo es una cuestión jurídica que depende de la titularidad y de los instrumentos que
