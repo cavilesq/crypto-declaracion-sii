@@ -8,9 +8,18 @@ la estructura minima que lo reproduzca.
 
 ## Aportes especialmente utiles
 
-1. **Tablas del Dolar Observado de otros anios.** El archivo `src/binance_fifo_cl/dolar_sii.py`
-   solo cubre 2025 y 2026. Los valores se obtienen de sii.cl en la seccion de valores y fechas.
-   Mantener el formato de diccionario anidado por mes y dia.
+1. **Lectura de la pagina del SII.** El Dolar Observado ya no depende de tablas cargadas a mano:
+   `dolar_sii.py` baja el anio que haga falta desde
+   `sii.cl/valores_y_fechas/dolar/dolar<ANIO>.htm`. Lo que sirve es mantener esa lectura viva:
+
+   - Si el SII cambia el formato de la pagina, `python -m binance_fifo_cl.dolar_sii --verify 2025`
+     lo detecta, porque cruza lo leido contra la tabla embebida de 2025. Un PR con el parser
+     ajustado y el fixture `tests/fixtures/sii-dolar2025.html` actualizado es el aporte directo.
+   - Fixtures de otros anios, guardados igual que ese, para cubrir variantes de formato antiguas.
+
+   La tabla embebida en `dolar_sii.py` (2025 y parte de 2026) es solo el respaldo para correr sin
+   conexion, y de paso el patron contra el que se valida el parser. Extenderla no es necesario
+   para soportar un anio nuevo.
 
 2. **Casos de prueba.** Tests con datos sinteticos que cubran escenarios especificos: permutas
    encadenadas, prestamos con multiples colaterales, liquidaciones parciales.

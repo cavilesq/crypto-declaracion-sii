@@ -38,6 +38,12 @@ valor publicado pasa en silencio.
 ### Cambiado
 
 - El motor resuelve los anios necesarios al inicio de la corrida, antes de convertir nada.
+- Soportar un anio nuevo ya no requiere cargar su tabla a mano. `CONTRIBUTING.md` y el README
+  pedian eso como primer aporte; ahora piden mantener viva la lectura de la pagina del SII, con el
+  fixture actualizado si cambia el formato. La tabla embebida queda como respaldo sin conexion y
+  como patron de validacion del parser.
+- `docs/methodology.md` describia el arrastre del ultimo valor publicado sin su limite. Documenta
+  el corte a diez dias y que fuera de ahi el motor se detiene, que es el comportamiento real.
 
 ## 1.3.0
 
