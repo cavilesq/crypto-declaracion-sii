@@ -1,9 +1,11 @@
 """Dolar Observado: lookup bounds, page parsing and the embedded cross-check.
 
-No test here touches the network. The HTML the parser is fed is built locally
-from the embedded table, so these tests prove the parser handles the layout they
-describe -- not that the SII serves that exact layout. The real check against
-the live page is `python -m binance_fifo_cl.dolar_sii --verify 2025`.
+No test here touches the network. Two kinds of HTML are used:
+
+- `fixtures/sii-dolar2025.html`, the real table saved from the SII page. This is
+  what proves the parser reads the actual site.
+- Pages built locally from the embedded table, for the variants the fixture
+  cannot show: the transposed layout and the malformed cases.
 """
 import datetime as dt
 import sys
@@ -21,6 +23,9 @@ from binance_fifo_cl.dolar_sii import (  # noqa: E402
 
 MONTH_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
                'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+
+REAL_PAGE = Path(__file__).parent / 'fixtures' / 'sii-dolar2025.html'
+EMBEDDED_2025_DAYS = sum(len(v) for v in D2025.values())
 
 
 def _cl(value):
@@ -96,7 +101,49 @@ def test_january_first_falls_back_across_the_year_boundary():
     assert dolar(dt.datetime(2026, 1, 1)) == pytest.approx(911.18)
 
 
-# ----------------------------------------------------------------- parsing --
+# -------------------------------------------------- parsing the real page --
+
+@pytest.fixture(scope='module')
+def real_page():
+    return REAL_PAGE.read_text(encoding='utf-8')
+
+
+def test_real_sii_page_parses(real_page):
+    """The layout the SII actually serves: <th> day cells, Ene..Dic headers."""
+    parsed = parse_year_html(real_page, 2025)
+    assert sum(len(v) for v in parsed.values()) == EMBEDDED_2025_DAYS
+
+
+def test_real_sii_page_matches_the_embedded_table_exactly(real_page):
+    """Every published value of 2025, read from the site, byte for byte."""
+    parsed = parse_year_html(real_page, 2025)
+    shared, mismatches = check_against_embedded(2025, parsed)
+    assert shared == EMBEDDED_2025_DAYS
+    assert mismatches == []
+
+
+def test_real_page_thousands_separator(real_page):
+    """6 Jan 2025 is served as '1.011,82'."""
+    parsed = parse_year_html(real_page, 2025)
+    assert parsed[1][6] == pytest.approx(1011.82)
+
+
+def test_real_page_leaves_unpublished_days_out(real_page):
+    """Non-publication days are &nbsp; cells and must not become values."""
+    parsed = parse_year_html(real_page, 2025)
+    assert 1 not in parsed[1]        # 1 Jan, holiday
+    assert 8 not in parsed[12]       # 8 Dec, holiday
+    assert 31 not in parsed[12]      # 31 Dec, no publication
+
+
+def test_real_page_survives_the_full_validation(real_page, monkeypatch):
+    """fetch_year on the real page: parse plus every validation gate."""
+    monkeypatch.setattr(dolar_sii, 'download', lambda year, timeout=None: real_page)
+    table = dolar_sii.fetch_year(2025, today=dt.date(2026, 8, 4))
+    assert sum(len(v) for v in table.values()) == EMBEDDED_2025_DAYS
+
+
+# -------------------------------------------------------- parsing variants --
 
 def test_parses_months_as_columns():
     parsed = parse_year_html(months_as_columns(D2025), 2025)

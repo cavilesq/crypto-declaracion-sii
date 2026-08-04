@@ -179,14 +179,17 @@ tabla no cubre esa fecha, y ahí falla con un mensaje que dice qué año falta y
 ### Verificar que la lectura de la página del SII es correcta
 
 El parser se cruza contra la tabla embebida: si lee mal la página, las cifras de 2025 no calzan y
-la descarga se rechaza entera en vez de entregar valores erróneos. Puedes correr ese cruce a mano:
+la descarga se rechaza entera en vez de entregar valores erróneos.
+
+Ese cruce ya está hecho contra la página real. La tabla que sirve el SII está guardada en
+`tests/fixtures/sii-dolar2025.html` y la suite comprueba en cada corrida que el parser extrae de
+ahí los 248 valores publicados de 2025, idénticos a los embebidos.
+
+Para repetirlo contra el sitio en vivo, por si el formato cambia:
 
 ```bash
 python -m binance_fifo_cl.dolar_sii --verify 2025
 ```
-
-Baja la página, la interpreta y compara los 249 valores contra los embebidos. Si el SII cambia el
-formato de la página, esto lo detecta.
 
 Otros comandos: `--refresh 2024` baja un año y lo deja en caché, `--show-cache` muestra qué hay
 guardado. Con `--offline` el motor no toca la red; con `--refresh-dolar` ignora la caché y vuelve

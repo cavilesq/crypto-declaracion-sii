@@ -29,8 +29,11 @@ valor publicado pasa en silencio.
 - Cada corrida imprime el origen de cada anio: SII, cache o tabla embebida.
 - Tests de `report.py`, que hasta ahora no tenia ninguno: los tres PDF se construyen, son PDF
   validos y se pueden reconstruir sin recalcular.
+- `tests/fixtures/sii-dolar2025.html`: la tabla real servida por el SII, guardada como fixture. El
+  parser se prueba contra la pagina verdadera, no contra una reconstruccion. Extrae los 248
+  valores publicados de 2025 identicos a los embebidos.
 - Tests del parser, del cruce contra la tabla embebida y de los limites de `dolar()`. La suite
-  pasa de 6 a 35 casos y no toca la red.
+  pasa de 6 a 40 casos y no toca la red.
 
 ### Cambiado
 
