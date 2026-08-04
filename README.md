@@ -245,8 +245,9 @@ razonable es reconocer su costo FIFO íntegro como pérdida, con ingreso cero. E
 
 ## Contribuir
 
-Aportes bienvenidos, en especial: tablas del Dólar Observado de otros años, soporte para otros
-exchanges y casos de prueba con datos sintéticos. Ver [CONTRIBUTING.md](CONTRIBUTING.md).
+Aportes bienvenidos, en especial: mantener viva la lectura de la página del SII si cambia de
+formato, soporte para otros exchanges y casos de prueba con datos sintéticos. Ver
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 Si encuentras un error de cálculo, abre un issue con el detalle del evento y el resultado
 esperado. **No subas tus CSV:** contienen tu identificador de cuenta y tu historial completo.

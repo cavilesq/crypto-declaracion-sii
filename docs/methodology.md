@@ -12,6 +12,10 @@ Cada operación se convierte al Dólar Observado publicado por el SII para la fe
 la operación. Los días sin publicación (fines de semana y feriados) se resuelven aplicando el
 último valor publicado.
 
+Ese arrastre está acotado a diez días corridos. Un hueco mayor no es un feriado: significa que la
+tabla no cubre esa fecha, y en ese caso el motor se detiene con un error en lugar de convertir a
+un tipo de cambio que no corresponde al período.
+
 Se asume paridad de uno a uno entre las monedas estables y el dólar.
 
 **Estado:** no se ha identificado pronunciamiento del SII que fije el tipo de cambio aplicable a
