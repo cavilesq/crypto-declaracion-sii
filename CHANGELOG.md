@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.4.0
+
+Cambio principal: el Dolar Observado se toma del SII para cualquier anio, y ninguna fecha sin
+valor publicado pasa en silencio.
+
+### Corregido
+
+- `dolar()` devolvia un valor incorrecto sin avisar para fechas fuera del rango embebido. Una
+  fecha de 2024 recibia el dolar del 2 de enero de 2025, y una de 2027 el ultimo de 2026, en
+  ambos casos sin ninguna senal en la salida. Ahora levanta `DolarUnavailable` indicando que anio
+  falta y de donde bajarlo.
+- El arrastre del ultimo valor publicado quedo acotado a `MAX_STALE_DAYS` (10 dias). Cubre fines
+  de semana y feriados; un hueco mayor significa tabla incompleta y ahora falla.
+
+### Agregado
+
+- Descarga del Dolar Observado desde `sii.cl/valores_y_fechas/dolar/dolar<ANIO>.htm`, con un
+  parser que acepta las dos orientaciones de la tabla y el formato numerico chileno.
+- Validacion cruzada contra la tabla embebida: si un anio descargado no coincide en los valores
+  compartidos, la descarga se rechaza entera. Un cambio de formato en la pagina del SII falla de
+  forma visible en vez de producir cifras erroneas.
+- Cache en disco por anio. Un anio cerrado no se vuelve a pedir; el anio en curso se refresca cada
+  24 horas. Ubicacion configurable con `CRYPTO_DECLARACION_SII_CACHE`.
+- Parametros `--offline` y `--refresh-dolar` en el motor.
+- CLI propia de `dolar_sii`: `--verify ANIO` cruza la pagina del SII contra la tabla embebida,
+  `--refresh ANIO` la deja en cache, `--show-cache` lista lo guardado.
+- Cada corrida imprime el origen de cada anio: SII, cache o tabla embebida.
+- Tests de `report.py`, que hasta ahora no tenia ninguno: los tres PDF se construyen, son PDF
+  validos y se pueden reconstruir sin recalcular.
+- Tests del parser, del cruce contra la tabla embebida y de los limites de `dolar()`. La suite
+  pasa de 6 a 35 casos y no toca la red.
+
+### Cambiado
+
+- El motor resuelve los anios necesarios al inicio de la corrida, antes de convertir nada.
+
 ## 1.3.0
 
 Cambio principal: el flujo llega hasta los documentos que se entregan. Antes la salida eran dos

@@ -1,6 +1,55 @@
-"""SII Dolar Observado 2025-2026. Source: sii.cl/valores_y_fechas/dolar/
-Days without value (weekends/holidays) resolved by forward-fill of last published value."""
+"""SII Dolar Observado.
+
+Values are taken from the SII site, one page per year:
+
+    https://www.sii.cl/valores_y_fechas/dolar/dolar<YEAR>.htm
+
+The page is fetched, parsed, cross-checked against the embedded table and cached
+on disk. The embedded table (2025 and part of 2026) is the offline fallback and
+doubles as ground truth: whenever a fetched year overlaps it, every shared date
+must agree or the parse is rejected. That way a change in the page layout makes
+the fetch fail loudly instead of yielding wrong figures.
+
+Days without a published value (weekends, holidays) resolve to the last
+published value. That fill is bounded: a gap wider than MAX_STALE_DAYS means the
+table does not really cover the date, and DolarUnavailable is raised rather than
+returning a stale figure.
+"""
 import datetime as dt
+import html
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SII_URL = 'https://www.sii.cl/valores_y_fechas/dolar/dolar{year}.htm'
+
+# A published value carries at most this many calendar days forward. Weekends
+# and holiday runs fit; a stale or truncated table does not.
+MAX_STALE_DAYS = 10
+
+# Plausibility band for the observed dollar in CLP. Wide on purpose: it only has
+# to reject parse debris (years, day numbers, percentages), not judge the rate.
+MIN_PLAUSIBLE, MAX_PLAUSIBLE = 200.0, 5000.0
+
+# A complete past year has around 250 business days.
+MIN_DAYS_COMPLETE_YEAR = 200
+
+CACHE_TTL_HOURS = 24  # only applies to the current year; past years never expire
+
+FETCH_TIMEOUT = 20
+_USER_AGENT = 'crypto-declaracion-sii (+https://github.com/cavilesq/crypto-declaracion-sii)'
+
+
+class DolarUnavailable(Exception):
+    """No published value covers the requested date."""
+
+
+class DolarParseError(Exception):
+    """The SII page could not be parsed into a usable table."""
+
 
 D2025 = {
  1: {2:996.46,3:999.84,6:1011.82,7:1010.98,8:1005.85,9:1007.51,10:1003.92,13:1009.20,14:1012.76,15:1004.67,16:1001.93,17:1010.68,20:1012.36,21:1001.93,22:1002.14,23:995.22,24:989.83,27:982.95,28:985.64,29:992.07,30:990.94,31:988.10},
@@ -26,22 +75,424 @@ D2026 = {
  7: {1:922.21,2:927.35,3:921.70},
 }
 
-_TABLE = {}
-for year, months in ((2025, D2025), (2026, D2026)):
+EMBEDDED = {2025: D2025, 2026: D2026}
+
+
+def _flatten(year, months):
+    """{month: {day: value}} -> {date: value}."""
+    out = {}
     for m, days in months.items():
         for d, v in days.items():
-            _TABLE[dt.date(year, m, d)] = v
+            out[dt.date(year, m, d)] = v
+    return out
 
-_SORTED = sorted(_TABLE)
-_MIN, _MAX = _SORTED[0], _SORTED[-1]
 
-def dolar(date):
-    """Dolar observado for a date; forward-fill previous published value if missing."""
-    if hasattr(date, 'date'):
-        date = date.date()
-    if date < _MIN:
-        return _TABLE[_MIN]
-    d = date
-    while d not in _TABLE and d > _MIN:
-        d -= dt.timedelta(days=1)
-    return _TABLE[d]
+# Runtime table. Starts as the embedded data; ensure_years() may extend or
+# replace entries with values fetched from the SII.
+_TABLE = {}
+_SOURCE = {}  # year -> 'embedded' | 'sii' | 'cache'
+
+for _y, _months in EMBEDDED.items():
+    _TABLE.update(_flatten(_y, _months))
+    _SOURCE[_y] = 'embedded'
+
+
+# ---------------------------------------------------------------- parsing ----
+
+_MONTHS = {
+    'ene': 1, 'feb': 2, 'mar': 3, 'abr': 4, 'may': 5, 'jun': 6,
+    'jul': 7, 'ago': 8, 'sep': 9, 'set': 9, 'oct': 10, 'nov': 11, 'dic': 12,
+}
+
+_RE_ROW = re.compile(r'<tr[^>]*>(.*?)</tr>', re.I | re.S)
+_RE_CELL = re.compile(r'<t[dh][^>]*>(.*?)</t[dh]>', re.I | re.S)
+_RE_TAG = re.compile(r'<[^>]+>')
+_RE_WS = re.compile(r'\s+')
+
+
+def _text(cell_html):
+    txt = _RE_TAG.sub(' ', cell_html)
+    txt = html.unescape(txt).replace('\xa0', ' ')
+    return _RE_WS.sub(' ', txt).strip()
+
+
+def _rows(page):
+    """HTML -> list of rows, each a list of cell strings."""
+    return [[_text(c) for c in _RE_CELL.findall(row)] for row in _RE_ROW.findall(page)]
+
+
+def _month_of(label):
+    key = label.strip().lower()[:3]
+    return _MONTHS.get(key)
+
+
+def _number(raw):
+    """Chilean-formatted decimal -> float, or None.
+
+    Handles '996,46', '1.011,82' and '996.46'. A lone dot is read as a decimal
+    point only when it looks like one (<= 2 trailing digits).
+    """
+    s = raw.strip()
+    if not s:
+        return None
+    s = re.sub(r'[^0-9,.\-]', '', s)
+    if not s or not re.search(r'\d', s):
+        return None
+    if ',' in s and '.' in s:
+        s = s.replace('.', '').replace(',', '.')      # 1.011,82
+    elif ',' in s:
+        s = s.replace(',', '.')                        # 996,46
+    elif s.count('.') == 1 and len(s.split('.')[1]) > 2:
+        s = s.replace('.', '')                         # 1.011 -> thousands
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_year_html(page, year):
+    """Parse an SII yearly page into {month: {day: value}}.
+
+    Accepts either orientation: months as columns with days down the rows, or
+    months as rows with days across the columns.
+    """
+    rows = _rows(page)
+    if not rows:
+        raise DolarParseError('no <tr> rows found in the page')
+
+    table = _parse_months_as_columns(rows, year) or _parse_months_as_rows(rows, year)
+    if not table:
+        raise DolarParseError(
+            'no table with month names was found; the page layout probably changed')
+
+    total = sum(len(v) for v in table.values())
+    if total == 0:
+        raise DolarParseError('month headers found but no values under them')
+    return table
+
+
+def _collect(table, year, month, day, value):
+    if value is None or not (MIN_PLAUSIBLE <= value <= MAX_PLAUSIBLE):
+        return
+    try:
+        dt.date(year, month, day)
+    except ValueError:
+        return  # 31 Feb and friends: the grid is rectangular, the month is not
+    table.setdefault(month, {})[day] = value
+
+
+def _parse_months_as_columns(rows, year):
+    for header_idx, row in enumerate(rows):
+        col_month = {i: m for i, c in enumerate(row) if (m := _month_of(c))}
+        if len(col_month) < 6:
+            continue
+        table = {}
+        for data in rows[header_idx + 1:]:
+            if not data:
+                continue
+            day = _number(data[0])
+            if day is None or not (1 <= day <= 31) or day != int(day):
+                continue
+            day = int(day)
+            for i, cell in enumerate(data):
+                if i in col_month:
+                    _collect(table, year, col_month[i], day, _number(cell))
+        if table:
+            return table
+    return None
+
+
+def _parse_months_as_rows(rows, year):
+    for header_idx, row in enumerate(rows):
+        col_day = {}
+        for i, c in enumerate(row):
+            n = _number(c)
+            if n is not None and n == int(n) and 1 <= n <= 31:
+                col_day[i] = int(n)
+        if len(col_day) < 20:
+            continue
+        table = {}
+        for data in rows[header_idx + 1:]:
+            if not data:
+                continue
+            month = _month_of(data[0])
+            if not month:
+                continue
+            for i, cell in enumerate(data):
+                if i in col_day:
+                    _collect(table, year, month, col_day[i], _number(cell))
+        if table:
+            return table
+    return None
+
+
+# ------------------------------------------------------------ validation ----
+
+def check_against_embedded(year, table):
+    """Compare a parsed year against the embedded data.
+
+    Returns (shared, mismatches). A non-empty mismatch list means the parse is
+    wrong, not that the SII changed a published value: those are final.
+    """
+    if year not in EMBEDDED:
+        return 0, []
+    known = _flatten(year, EMBEDDED[year])
+    fetched = _flatten(year, table)
+    shared = 0
+    mismatches = []
+    for date, expected in sorted(known.items()):
+        got = fetched.get(date)
+        if got is None:
+            continue
+        shared += 1
+        if abs(got - expected) > 0.005:
+            mismatches.append((date, expected, got))
+    return shared, mismatches
+
+
+def _validate(year, table, complete_expected):
+    shared, mismatches = check_against_embedded(year, table)
+    if mismatches:
+        head = '; '.join(f'{d}: esperado {e:.2f}, leido {g:.2f}' for d, e, g in mismatches[:3])
+        raise DolarParseError(
+            f'{len(mismatches)} de {shared} valores no coinciden con la tabla embebida '
+            f'de {year} ({head}). El parser leyo la pagina mal.')
+    total = sum(len(v) for v in table.values())
+    if complete_expected and total < MIN_DAYS_COMPLETE_YEAR:
+        raise DolarParseError(
+            f'{year} es un anio cerrado pero solo se leyeron {total} valores '
+            f'(se esperan al menos {MIN_DAYS_COMPLETE_YEAR})')
+    return total, shared
+
+
+# ----------------------------------------------------------------- cache ----
+
+def cache_dir():
+    env = os.environ.get('CRYPTO_DECLARACION_SII_CACHE')
+    if env:
+        return Path(env)
+    return Path.home() / '.cache' / 'crypto-declaracion-sii'
+
+
+def _cache_path(year):
+    return cache_dir() / f'dolar{year}.json'
+
+
+def _cache_read(year, today):
+    path = _cache_path(year)
+    try:
+        blob = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if year >= today.year:  # a closed year never changes; the current one does
+        try:
+            stamp = dt.datetime.fromisoformat(blob['fetched_at'])
+        except (KeyError, ValueError):
+            return None
+        if (dt.datetime.now() - stamp).total_seconds() > CACHE_TTL_HOURS * 3600:
+            return None
+    table = {}
+    for key, value in blob.get('values', {}).items():
+        m, d = key.split('-')
+        table.setdefault(int(m), {})[int(d)] = float(value)
+    return table or None
+
+
+def _cache_write(year, table):
+    path = _cache_path(year)
+    values = {f'{m}-{d}': v for m, days in table.items() for d, v in days.items()}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(
+            {'year': year, 'fetched_at': dt.datetime.now().isoformat(), 'values': values},
+            ensure_ascii=False), encoding='utf-8')
+    except OSError:
+        pass  # a read-only cache dir must not break the run
+
+
+# ----------------------------------------------------------------- fetch ----
+
+def download(year, timeout=FETCH_TIMEOUT):
+    """GET the SII page for a year and return its decoded HTML."""
+    url = SII_URL.format(year=year)
+    req = urllib.request.Request(url, headers={
+        'User-Agent': _USER_AGENT,
+        'Accept': 'text/html,application/xhtml+xml',
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    for encoding in ('utf-8', 'iso-8859-1', 'cp1252'):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode('utf-8', errors='replace')
+
+
+def fetch_year(year, timeout=FETCH_TIMEOUT, today=None):
+    """Download, parse and validate one year. Raises on any failure."""
+    today = today or dt.date.today()
+    table = parse_year_html(download(year, timeout), year)
+    _validate(year, table, complete_expected=year < today.year)
+    return table
+
+
+def load_year(year, offline=False, refresh=False, today=None):
+    """Resolve one year to (table, origin).
+
+    Order: cache, then the SII, then the embedded table. Origin is one of
+    'cache', 'sii', 'embedded' or None when the year cannot be resolved.
+    """
+    today = today or dt.date.today()
+    if not offline and not refresh:
+        cached = _cache_read(year, today)
+        if cached:
+            return cached, 'cache'
+    if not offline:
+        try:
+            table = fetch_year(year, today=today)
+        except (urllib.error.URLError, OSError, DolarParseError):
+            table = None
+        if table:
+            _cache_write(year, table)
+            return table, 'sii'
+    if year in EMBEDDED:
+        return EMBEDDED[year], 'embedded'
+    return None, None
+
+
+def ensure_years(years, offline=False, refresh=False, today=None):
+    """Make sure the runtime table covers every year given.
+
+    Returns {year: origin}, origin None for years that stayed uncovered. Never
+    raises: a year that cannot be resolved simply makes dolar() raise later, at
+    the date that actually needs it.
+    """
+    report = {}
+    for year in sorted(set(years)):
+        table, origin = load_year(year, offline=offline, refresh=refresh, today=today)
+        if table:
+            _TABLE.update(_flatten(year, table))
+            _SOURCE[year] = origin
+        report[year] = origin
+    return report
+
+
+def sources():
+    """{year: origin} for everything currently loaded."""
+    return dict(_SOURCE)
+
+
+def coverage():
+    """(first, last) date currently covered, or (None, None)."""
+    if not _TABLE:
+        return None, None
+    keys = sorted(_TABLE)
+    return keys[0], keys[-1]
+
+
+# ---------------------------------------------------------------- lookup ----
+
+def _as_date(value):
+    if hasattr(value, 'date') and not isinstance(value, dt.date):
+        return value.date()
+    if isinstance(value, dt.datetime):
+        return value.date()
+    return value
+
+
+def dolar(date, max_stale_days=MAX_STALE_DAYS):
+    """Observed dollar for a date, filling non-publication days forward.
+
+    Raises DolarUnavailable when no published value is close enough behind the
+    date. Silence here would mean converting to CLP at a rate from another year.
+    """
+    d = _as_date(date)
+    if not _TABLE:
+        raise DolarUnavailable('no hay tabla de Dolar Observado cargada')
+
+    if d.year not in _SOURCE:
+        raise DolarUnavailable(
+            f'{d}: no hay valores del Dolar Observado para {d.year}. '
+            f'Anios cargados: {sorted(_SOURCE)}. '
+            f'Corre con conexion a internet para bajarlos de {SII_URL.format(year=d.year)}, '
+            f'o agrega la tabla a dolar_sii.py.')
+
+    probe, first = d, min(_TABLE)
+    while probe not in _TABLE and probe >= first:
+        probe -= dt.timedelta(days=1)
+    if probe < first:
+        raise DolarUnavailable(
+            f'{d}: es anterior al primer valor publicado que se tiene ({first}).')
+
+    gap = (d - probe).days
+    if gap > max_stale_days:
+        raise DolarUnavailable(
+            f'{d}: el ultimo valor publicado disponible es del {probe} ({gap} dias antes). '
+            f'La tabla de {d.year} esta incompleta o desactualizada; '
+            f'actualizala desde {SII_URL.format(year=d.year)}.')
+    return _TABLE[probe]
+
+
+# ------------------------------------------------------------------- cli ----
+
+def _cmd_verify(year):
+    print(f'Bajando {SII_URL.format(year=year)} ...')
+    try:
+        table = parse_year_html(download(year), year)
+    except (urllib.error.URLError, OSError) as exc:
+        print(f'ERROR de red: {exc}')
+        return 1
+    except DolarParseError as exc:
+        print(f'ERROR de parseo: {exc}')
+        return 1
+
+    total = sum(len(v) for v in table.values())
+    shared, mismatches = check_against_embedded(year, table)
+    print(f'Valores leidos: {total}')
+    if year in EMBEDDED:
+        print(f'Comparados contra la tabla embebida: {shared}')
+        if mismatches:
+            print(f'DISCREPANCIAS: {len(mismatches)}')
+            for date, expected, got in mismatches[:10]:
+                print(f'  {date}: embebido {expected:.2f} != leido {got:.2f}')
+            return 1
+        print('Todos coinciden. El parser lee bien esta pagina.')
+    else:
+        print('Sin tabla embebida para este anio: no hay contra que cruzar.')
+        muestra = sorted((m, d, v) for m, days in table.items() for d, v in days.items())[:5]
+        for m, d, v in muestra:
+            print(f'  {year}-{m:02d}-{d:02d}: {v:.2f}')
+    return 0
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description='Dolar Observado del SII: descarga y verificacion.')
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument('--verify', type=int, metavar='ANIO',
+                   help='baja el anio y lo compara contra la tabla embebida')
+    g.add_argument('--refresh', type=int, metavar='ANIO',
+                   help='baja el anio y lo deja en cache')
+    g.add_argument('--show-cache', action='store_true', help='muestra la cache en disco')
+    args = ap.parse_args()
+
+    if args.show_cache:
+        d = cache_dir()
+        print(f'Cache: {d}')
+        for path in sorted(d.glob('dolar*.json')) if d.exists() else []:
+            print(f'  {path.name}  {path.stat().st_size} bytes')
+        return 0
+    if args.verify:
+        return _cmd_verify(args.verify)
+
+    table, origin = load_year(args.refresh, refresh=True)
+    if origin in (None, 'embedded'):
+        print(f'No se pudo bajar {args.refresh} del SII (origen: {origin}).')
+        return 1
+    print(f'{args.refresh}: {sum(len(v) for v in table.values())} valores en cache ({origin}).')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
